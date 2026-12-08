@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from backend import main
+from backend import email_service, main
 from backend.db import Base, get_db
 from backend.models import Employee
 
@@ -50,7 +50,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
 def new_order_payload() -> dict:
     return {
         "client_name": "Test Client",
-        "client_email": "client@example.com",
+        "client_email": "swaroopa.aids24@cmrit.ac.in",
         "client_phone": "+91 98765 43210",
         "site_address": "12, Kaggadasapura Main Road, Bengaluru - 560093",
         "category": "Steel Windows",
@@ -61,6 +61,14 @@ def new_order_payload() -> dict:
         "warranty_start_date": "2027-01-15",
         "warranty_duration_months": 12,
     }
+
+
+def expected_email_status() -> str:
+    return (
+        "sent"
+        if email_service.SMTP_EMAIL and "".join(email_service.SMTP_APP_PASSWORD.split())
+        else "dry_run"
+    )
 
 
 def test_seeded_orders_and_public_tracking_privacy(client: TestClient) -> None:
@@ -88,8 +96,8 @@ def test_create_order_and_log_confirmation(client: TestClient) -> None:
     assert body["order"]["stage"] == "Order Confirmed & Measurement Scheduled"
     assert body["order"]["warranty_expiry_date"] == "2028-01-15"
     assert len(body["order"]["progress"]) == 1
-    assert body["email_status"] == "dry_run"
-    assert body["order"]["email_notifications"][0]["status"] == "dry_run"
+    assert body["email_status"] == expected_email_status()
+    assert body["order"]["email_notifications"][0]["status"] == expected_email_status()
 
 
 def test_progress_is_sequential_immutable_and_emails_are_logged(client: TestClient) -> None:
@@ -121,7 +129,10 @@ def test_progress_is_sequential_immutable_and_emails_are_logged(client: TestClie
     order = note_update.json()["order"]
     assert order["progress"][-1]["note"] == "The cut pieces are labeled for assembly."
     assert len(order["email_notifications"]) == 3
-    assert all(notification["status"] == "dry_run" for notification in order["email_notifications"])
+    assert all(
+        notification["status"] == expected_email_status()
+        for notification in order["email_notifications"]
+    )
 
 
 def test_owner_can_edit_order_and_warranty_details(client: TestClient) -> None:
@@ -228,7 +239,7 @@ def test_authentication_and_role_permissions(client: TestClient) -> None:
         data={"stage": next_stage, "note": "Employee workshop update."},
     )
     assert progress.status_code == 200
-    assert progress.json()["email_status"] == "dry_run"
+    assert progress.json()["email_status"] == expected_email_status()
     assert owner_only_fields.isdisjoint(progress.json()["order"])
     assert client.post("/api/assistant", json={
         "mode": "ask",
